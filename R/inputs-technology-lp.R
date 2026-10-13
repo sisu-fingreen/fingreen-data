@@ -204,6 +204,16 @@ create_inputs_technology_lp <- function(raw_data_path, price_deflator_path, glob
         lag(labour_productivity_output_eur_per_hour)
     ) %>% 
     ungroup()
+  
+  labour_productivity_moving_avg <- labour_productivity |> 
+    group_by(fingreen_industry_code) |> 
+    arrange(year) |> 
+    mutate(
+      labour_productivity_5yr_avg = zoo::rollmean(labour_productivity_output_eur_per_hour, 5, fill = NA),
+      d_labour_productivity_5yr_avg = labour_productivity_5yr_avg - lag(labour_productivity_5yr_avg),
+      g_labour_productivity_5yr_avg = d_labour_productivity_5yr_avg / lag(labour_productivity_5yr_avg)
+    ) |> 
+    ungroup()
 
   library(ggplot2)
   p_labour_productivity <- labour_productivity %>% 
@@ -211,9 +221,22 @@ create_inputs_technology_lp <- function(raw_data_path, price_deflator_path, glob
     geom_line() +
     facet_wrap(~fingreen_industry_code)
 
+  p_lp_ma <- labour_productivity_moving_avg %>% 
+    filter(year > min(year) + 1, year < max(year) - 1) |> 
+    ggplot(aes(year, labour_productivity_5yr_avg)) +
+    geom_line() +
+    facet_wrap(~fingreen_industry_code, scales = "free_y")
+
   ggplot2::ggsave(
     filename = paste0(graphs_dir, "labour-productivity.jpeg"),
     plot = p_labour_productivity,
+    width = 8.5,
+    height = 6
+  )
+
+  ggplot2::ggsave(
+    filename = paste0(graphs_dir, "labour-productivity-moving-average.jpeg"),
+    plot = p_lp_ma,
     width = 8.5,
     height = 6
   )
@@ -237,9 +260,21 @@ create_inputs_technology_lp <- function(raw_data_path, price_deflator_path, glob
     geom_line() +
     facet_wrap(~fingreen_industry_code)
 
+  p_lp_growth_ma <- labour_productivity_moving_avg %>% 
+    filter(year > min(year) + 2, year < max(year) - 1) |> 
+    ggplot(aes(year, g_labour_productivity_5yr_avg)) +
+    geom_line() +
+    facet_wrap(~fingreen_industry_code)
+
   ggplot2::ggsave(
     filename = paste0(graphs_dir, "labour-productivity-growth.jpeg"),
     plot = p_labour_productivity_growth,
+    width = 8.5,
+    height = 6
+  )
+  ggplot2::ggsave(
+    filename = paste0(graphs_dir, "labour-productivity-growth-moving-average.jpeg"),
+    plot = p_lp_growth_ma,
     width = 8.5,
     height = 6
   )
@@ -255,10 +290,16 @@ create_inputs_technology_lp <- function(raw_data_path, price_deflator_path, glob
     # because they would have weird effects in the normalization done next
     filter(share_of_new_capital > 0.001)
 
-  all_labour_productivity_changes <- labour_productivity %>% 
-    left_join(shares_of_new_capital, by = c("fingreen_industry_code", "year")) %>% 
+  shares_of_new_capital_moving_avg <- shares_of_new_capital |> 
+    group_by(fingreen_industry_code) |> 
+    arrange(year) |> 
+    mutate(share_of_new_capital_5yr_avg = zoo::rollmean(share_of_new_capital, 5, fill = NA)) |> 
+    ungroup()
+  
+  all_labour_productivity_changes <- labour_productivity_moving_avg %>% 
+    left_join(shares_of_new_capital_moving_avg, by = c("fingreen_industry_code", "year")) %>% 
     mutate(
-      psi_lambda = g_labour_productivity / share_of_new_capital,
+      psi_lambda = g_labour_productivity_5yr_avg / share_of_new_capital_5yr_avg,
       # transform to compress the long tails of the distributions
       arcsinh_psi_lambda = asinh(psi_lambda)
     ) %>% 
