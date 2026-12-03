@@ -4,6 +4,7 @@ create_inputs_technology_trends <- function(raw_data_path, global_params) {
 
   library(dplyr)
   source("R/fingreen-r-utils.R")
+  source("R/transform-categorization.R")
 
   # directory setup ---------------------------------------------------------
 
@@ -23,6 +24,14 @@ create_inputs_technology_trends <- function(raw_data_path, global_params) {
     sheet = "io_annual"
   ) |> 
     filter(ind_ava != "U" & ind_use != "U")
+  
+  # Get also previous year price for good growth comparisons
+  io_annual_pyp <- readODS::read_ods(
+    path = raw_data_path,
+    sheet = "io_annual_pyp"
+  ) |> 
+    filter(ind_ava != "U" & ind_use != "U")
+
 
   eurostat_to_fingreen_industry_ava_map <- readxl::read_xlsx("source-data/mappings/eurostat-io-industry-to-fingreen-industry-map.xlsx", sheet = "ava")
   eurostat_to_fingreen_industry_use_map <- readxl::read_xlsx("source-data/mappings/eurostat-io-industry-to-fingreen-industry-map.xlsx", sheet = "use")
@@ -31,44 +40,74 @@ create_inputs_technology_trends <- function(raw_data_path, global_params) {
 
   catn("Processing data.")
 
-  # Transform the ind_ava
-  io_transform_ava <- io_annual %>%
-    inner_join(
-      filter(eurostat_to_fingreen_industry_ava_map),
-      by = c("ind_ava" = "eurostat_industry_code"),
-      relationship = "many-to-many"
-    ) %>% 
-    mutate(
-      fingreen_industry_code_ava = coalesce(fingreen_industry_code, ind_ava),
-      industry_code_type_ava = industry_code_type
-    ) %>% 
-    group_by(geo, time, industry_code_type_ava, fingreen_industry_code_ava, ind_use, stk_flow) %>% 
-    summarise(
-      values = sum(values * coalesce(disaggregation_coefficient, 1), na.rm = T),
-      .groups = "drop"
-    )
+  transform_io <- function(io_df) {
 
-  # Transform the ind_use
-  io_transform_use <- io_transform_ava %>% 
-    inner_join(
-      filter(eurostat_to_fingreen_industry_use_map),
-      by = c("ind_use" = "eurostat_industry_code"),
-      relationship = "many-to-many"
-    ) %>% 
-    mutate(
-      fingreen_industry_code_use = coalesce(fingreen_industry_code, ind_use),
-      industry_code_type_use = industry_code_type
-    ) %>% 
-    group_by(geo, time, industry_code_type_ava, fingreen_industry_code_ava, industry_code_type_use, fingreen_industry_code_use, stk_flow) %>% 
-    summarise(
-      values = sum(values * coalesce(disaggregation_coefficient, 1), na.rm = T),
-      .groups = "drop"
-    )
+    # Transform the ind_ava
+    io_transform_ava <- io_df %>%
+      inner_join(
+        filter(eurostat_to_fingreen_industry_ava_map),
+        by = c("ind_ava" = "eurostat_industry_code"),
+        relationship = "many-to-many"
+      ) %>% 
+      mutate(
+        fingreen_industry_code_ava = coalesce(fingreen_industry_code, ind_ava)
+      ) %>% 
+      group_by(geo, time, fingreen_industry_code_ava, ind_use, stk_flow) %>% 
+      summarise(
+        values = sum(values * coalesce(disaggregation_coefficient, 1), na.rm = T),
+        .groups = "drop"
+      )
+
+    # Transform the ind_use
+    io_transform_use <- io_transform_ava %>% 
+      inner_join(
+        filter(eurostat_to_fingreen_industry_use_map),
+        by = c("ind_use" = "eurostat_industry_code"),
+        relationship = "many-to-many"
+      ) %>% 
+      mutate(
+        fingreen_industry_code_use = coalesce(fingreen_industry_code, ind_use)
+      ) %>% 
+      group_by(geo, time, fingreen_industry_code_ava, fingreen_industry_code_use, stk_flow) %>% 
+      summarise(
+        values = sum(values * coalesce(disaggregation_coefficient, 1), na.rm = T),
+        .groups = "drop"
+      )
+      
+    return(io_transform_use)
+  }
+  
+  io_annual_by_fingreen_industry <- transform_io(io_annual)
+  io_annual_pyp_by_fingreen_industry <- transform_io(io_annual_pyp)
 
   # inflation correction ----------------------------------------------------
 
-  io_inflation_corrected <- io_transform_use %>% 
-    mutate(values = convert_eur_value_between_years(values, from = time, to = 2010L, geo = global_params$geo))
+  # Calculate real growth rates per fingreen industry
+  io_growth <- io_annual_by_fingreen_industry |> 
+    # Match eg. 2010 data to 2011 pyp and thus caluclate growth rate without inflation
+    mutate(time = time + 1) |> 
+    rename(values_prev_year = values) |> 
+    left_join(
+      io_annual_by_fingreen_industry,
+      by = c("geo", "time", "fingreen_industry_code_ava", "fingreen_industry_code_use")
+    ) |>
+    mutate(growth = (values - values_prev_year) / values_prev_year)
+  
+  # Calculate the series starting from base_year
+  io_inflation_corrected <- io_growth |> 
+    select(-values, -values_prev_year) |> 
+    left_join(
+      filter(io_annual_by_fingreen_industry, time == base_year),
+      by = c("geo", "time", "fingreen_industry_code_ava", "fingreen_industry_code_use")
+    ) |>
+    group_by(geo, fingreen_industry_code_ava, fingreen_industry_code_use) |> 
+    arrange(time) |> 
+    mutate(
+      cumulative_growth = cumprod(growth),
+      # At this point the values are the base year values that we just joined
+      base_year_eur = values * cumulative_growth
+    ) |> 
+    ungroup()
 
   # FD import shares ---------------------------------------------------------
 
