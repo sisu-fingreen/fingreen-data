@@ -2,6 +2,7 @@ create_partial_model_data_investment <- function(
   io_raw_data_path,
   lp_raw_data_path,
   depreciation_data_path,
+  price_deflator_path,
   global_params
 ) {
 
@@ -22,7 +23,6 @@ create_partial_model_data_investment <- function(
   
   base_year <- global_params$base_year |> as.integer()
   current_year <- get_current_year()
-  clv_year <- global_params$clv_year |> as.integer()
 
   io_annual <- readODS::read_ods(
     path = io_raw_data_path, sheet = "io_annual"
@@ -53,8 +53,20 @@ create_partial_model_data_investment <- function(
       path = depreciation_data_path
   )
   
+  price_deflators <- readODS::read_ods(
+    path = price_deflator_path, sheet = "price_deflators"
+  ) |> 
+    mutate(time = as.integer(time))
+
   # process ------------------------------------------------------------------
-  
+
+  correct_for_inflation <- function(df) {
+    res <- df |> 
+      left_join(price_deflators, by = c("fingreen_industry_code", "year" = "time")) |> 
+      mutate(values = values / deflator_base_year) |> 
+      select(-deflator_base_year, -deflator_previous_year)
+  }
+
   total_output_base_year_eur <- io_annual |> 
     filter(ind_use == "TU", stk_flow == "DOM") |> # TU = total use
     inner_join(
@@ -67,14 +79,10 @@ create_partial_model_data_investment <- function(
       values = sum(values * coalesce(disaggregation_coefficient, 1), na.rm = T),
       .groups = "drop"
     ) |> 
-    mutate(
-      value_base_year_eur = 1e6 * convert_eur_value_between_years(
-        values,
-        from = time,
-        to = base_year,
-        geo = global_params$geo
-      )
-    )
+    # stupid trick to rename to be able to use the same function, without renaming stuff downstream
+    rename(year = time) |> 
+    correct_for_inflation() |> 
+    rename(time = year)
 
   transform_industry <- function(df) {
     res <- df |> 
@@ -94,39 +102,25 @@ create_partial_model_data_investment <- function(
     # This is natural for the households as employers industry
     mutate(values = if_else(nace_r2 == "T", 0, values)) %>% 
     transform_industry() |> 
+    correct_for_inflation() |>
     rename(net_capital_stock_meur = values)
     
   gfcf_by_fingreen_industry <- gfcf_by_industry |> 
     transform_industry() |> 
+    correct_for_inflation() |> 
     rename(gfcf_meur = values)
-
   
   res_total_output <- total_output_base_year_eur |> 
-    select(-values) |> 
-    tidyr::pivot_wider(names_from = time, values_from = value_base_year_eur)
+    tidyr::pivot_wider(names_from = time, values_from = values)
   
   res_capital_stock <- capital_stock_by_fingreen_industry |> 
     filter(year == base_year) |> 
-    mutate(
-      net_capital_stock = convert_eur_value_between_years(
-        1e6 * net_capital_stock_meur,
-        from = clv_year, # The data is in chain linked values, year is determined earlier
-        to = base_year,
-        geo = global_params$geo
-      )
-    ) |> 
+    mutate(net_capital_stock = 1e6 * net_capital_stock_meur) |> 
     select(year, fingreen_industry_code, net_capital_stock)
   
   res_gfcf <- gfcf_by_fingreen_industry |> 
     filter(year == base_year) |> 
-    mutate(
-      gfcf = convert_eur_value_between_years(
-        1e6 * gfcf_meur,
-        from = clv_year, # The data is in chain linked values, year is determined earlier
-        to = base_year,
-        geo = global_params$geo
-      )
-    ) |> 
+    mutate(gfcf = 1e6 * gfcf_meur) |> 
     select(year, fingreen_industry_code, gfcf)
   
   res_depreciation_rates <- depreciation_rate_by_fingreen_industry |> 
@@ -138,14 +132,7 @@ create_partial_model_data_investment <- function(
 
   res_gfcf_real_timeseries <- gfcf_by_fingreen_industry |> 
     filter(year <= current_year - 2L) |> 
-    mutate(
-      gfcf = convert_eur_value_between_years(
-        1e6 * gfcf_meur,
-        from = clv_year, # The data is in chain linked values, year is determined earlier
-        to = base_year,
-        geo = global_params$geo
-      )
-    ) |> 
+    mutate(gfcf = 1e6 * gfcf_meur) |> 
     select(year, fingreen_industry_code, gfcf) |> 
     tidyr::pivot_wider(names_from = year, values_from = gfcf)
 

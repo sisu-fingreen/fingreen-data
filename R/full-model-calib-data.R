@@ -23,7 +23,7 @@ pull_raw_data_full_model_calib <- function(global_params) {
     time_format = "num",
     filters = list(
       geo = geo,
-      time = base_year:(current_year - 2L),
+      time = 1995L:(current_year - 2L),
       na_item = c("B1G", "P1"), # B1G = Value added (gross), P1 = output
       unit = c("CP_MEUR", "PYP_MEUR")
     )
@@ -84,6 +84,7 @@ create_full_model_calib_data <- function(
 
   # source data --------------------------------------------------------------
   
+  base_year <- global_params$base_year
   # lambda (labour productivity) we already have calculated
 
   res_lambda_i <- readODS::read_ods(
@@ -93,7 +94,8 @@ create_full_model_calib_data <- function(
 
   gva_and_output <- readODS::read_ods(
     path = raw_data_path, sheet = "gva_and_output"
-  )
+  ) |> 
+    filter(time >= base_year)
   compensation_of_employees <- readODS::read_ods(
     path = raw_data_path, sheet = "compensation_of_employees"
   )
@@ -231,7 +233,7 @@ create_full_model_calib_data <- function(
   
   datasets_to_write <- c("res_lambda_i", "res_gva_to_output_i", "res_p_i", "res_labour_share", "res_lfpr_gs")
 
-  output_path <- paste0(results_dir, "full-model-calib-data.xlsx")
+  output_path <- paste0(results_dir, "InputsCalibration.xlsx")
 
   writexl::write_xlsx(mget(datasets_to_write), path = output_path)
 
