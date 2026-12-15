@@ -1,4 +1,12 @@
-create_intermediate_price_deflators <- function(raw_data_path, global_params) {
+create_intermediate_price_deflators <- function(raw_data_path, na_time_series_path, global_params) {
+
+  # Create per-fingreen-industry price deflators for correcting inflation.
+  # The main principle is to first calculate each years per-fingreen-industry
+  # inflation using current price (CP) and previous year price (PYP).
+  # Then we can create deflators relative to the base year by chaining the
+  # annual inflation rates.
+  # We do this separately for output and capital, since the inflation development
+  # can be different.
 
   # libraries ---------------------------------------------------------------
 
@@ -20,6 +28,15 @@ create_intermediate_price_deflators <- function(raw_data_path, global_params) {
   gva_and_output <- readODS::read_ods(
     path = raw_data_path, sheet = "gva_and_output"
   )
+  
+  capital_stock_by_industry <- readODS::read_ods(
+    path = na_time_series_path, sheet = "capital_stock_by_industry"
+  )
+
+  # Previous year replacement costs
+  capital_stock_by_industry_pyr <- readODS::read_ods(
+    path = na_time_series_path, sheet = "capital_stock_by_industry_pyr"
+  )
 
   eurostat_nama_to_fingreen_industry_map <- readxl::read_xlsx(
     "source-data/mappings/eurostat-nama-industry-to-fingreen-industry-map.xlsx",
@@ -29,19 +46,20 @@ create_intermediate_price_deflators <- function(raw_data_path, global_params) {
 
   # process ------------------------------------------------------------------
   
-  gva_and_output_by_fingreen_industry <- gva_and_output |> 
-    filter(unit == "CP_MEUR") |> 
+  cp_and_pyp_output_by_fingreen_industry <- gva_and_output |> 
+    filter(unit %in% c("CP_MEUR", "PYP_MEUR"), na_item == "P1") |> 
     rename(eurostat_nace_r2 = nace_r2) |> 
     transform_categorization(
       new_mapping = eurostat_nama_to_fingreen_industry_map,
       old_mapping_name = "eurostat_nace_r2",
       new_mapping_name = "fingreen_industry_code",
       value_vars = "values",
-      grouping_vars = c("na_item", "time")
-    )
+      grouping_vars = c("unit", "time")
+    ) |>
+    tidyr::pivot_wider(names_from = unit, values_from = values)
   
-  cp_and_pyp_output_by_fingreen_industry <- gva_and_output |> 
-    filter(unit %in% c("CP_MEUR", "PYP_MEUR"), na_item == "P1") |> 
+  capital_stock_by_fingreen_industry <- capital_stock_by_industry |> 
+    bind_rows(capital_stock_by_industry_pyr) |> 
     rename(eurostat_nace_r2 = nace_r2) |> 
     transform_categorization(
       new_mapping = eurostat_nama_to_fingreen_industry_map,
@@ -79,9 +97,36 @@ create_intermediate_price_deflators <- function(raw_data_path, global_params) {
     mutate(deflator_base_year = deflator_earliest_year / base_year_value) |> 
     select(-deflator_earliest_year, -base_year_value)
 
+  price_deflators_earliest_year_capital <- capital_stock_by_fingreen_industry |> 
+    mutate(
+      deflator_previous_year = if_else(
+        time == min(time),
+        NA,
+        CRC_MEUR / PYR_MEUR
+      )
+    ) |> 
+    group_by(fingreen_industry_code) |> 
+    arrange(time) |> 
+    # coalesce with 1 because deflator previous year is missing for the first year
+    mutate(deflator_earliest_year = cumprod(coalesce(deflator_previous_year, 1L))) |> 
+    ungroup() |> 
+    select(-CRC_MEUR, -PYR_MEUR)
+  
+  prices_base_year_capital <- price_deflators_earliest_year_capital |> 
+    filter(time == base_year) |> 
+    mutate(base_year_value = deflator_earliest_year) |> 
+    select(-time, -deflator_previous_year, -deflator_earliest_year)
+  
+  # These are deflators/inflators relative to base year, i.e. base year is 1.
+  # This is what we want and use.
+  price_deflators_capital <- price_deflators_earliest_year_capital |> 
+    left_join(prices_base_year_capital, by = c("fingreen_industry_code")) |> 
+    mutate(deflator_base_year = deflator_earliest_year / base_year_value) |> 
+    select(-deflator_earliest_year, -base_year_value)
+
   # export -------------------------------------------------------------------
   
-  datasets_to_write <- c("price_deflators")
+  datasets_to_write <- c("price_deflators", "price_deflators_capital")
 
   output_path <- paste0(results_dir, "price_deflators.ods")
 

@@ -32,8 +32,8 @@ create_inputs_technology_u <- function(raw_data_path, na_data_path, price_deflat
   ) |> 
     mutate(time = as.integer(time))
   
-  price_deflators <- readODS::read_ods(
-    path = price_deflator_path, sheet = "price_deflators"
+  price_deflators_capital <- readODS::read_ods(
+    path = price_deflator_path, sheet = "price_deflators_capital"
   ) |> 
     mutate(time = as.integer(time))
 
@@ -89,7 +89,7 @@ create_inputs_technology_u <- function(raw_data_path, na_data_path, price_deflat
 
   correct_for_inflation <- function(df) {
     res <- df |> 
-      left_join(price_deflators, by = c("fingreen_industry_code", "time")) |> 
+      left_join(price_deflators_capital, by = c("fingreen_industry_code", "time")) |> 
       mutate(values = values / deflator_base_year) |> 
       select(-deflator_base_year, -deflator_previous_year)
   }

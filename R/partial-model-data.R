@@ -58,11 +58,23 @@ create_partial_model_data_investment <- function(
   ) |> 
     mutate(time = as.integer(time))
 
+  price_deflators_capital <- readODS::read_ods(
+    path = price_deflator_path, sheet = "price_deflators_capital"
+  ) |> 
+    mutate(time = as.integer(time))
+
   # process ------------------------------------------------------------------
 
-  correct_for_inflation <- function(df) {
+  correct_for_inflation <- function(df, capital = FALSE) {
+    
+    # For capital stock and gfcf we should have different deflators
+    if(capital) {
+      deflators <- price_deflators_capital
+    } else {
+      deflators <- price_deflators
+    }
     res <- df |> 
-      left_join(price_deflators, by = c("fingreen_industry_code", "year" = "time")) |> 
+      left_join(deflators, by = c("fingreen_industry_code", "year" = "time")) |> 
       mutate(values = values / deflator_base_year) |> 
       select(-deflator_base_year, -deflator_previous_year)
   }
@@ -102,12 +114,12 @@ create_partial_model_data_investment <- function(
     # This is natural for the households as employers industry
     mutate(values = if_else(nace_r2 == "T", 0, values)) %>% 
     transform_industry() |> 
-    correct_for_inflation() |>
+    correct_for_inflation(capital = TRUE) |>
     rename(net_capital_stock_meur = values)
     
   gfcf_by_fingreen_industry <- gfcf_by_industry |> 
     transform_industry() |> 
-    correct_for_inflation() |> 
+    correct_for_inflation(capital = TRUE) |> 
     rename(gfcf_meur = values)
   
   res_total_output <- total_output_base_year_eur |> 

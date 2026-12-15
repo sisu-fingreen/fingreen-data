@@ -346,7 +346,8 @@ list(
     command = create_full_model_calib_data(
       global_params = global_params,
       raw_data_path = raw_data_full_model_calib,
-      labour_productivity_path = inputs_technology_lp
+      labour_productivity_path = inputs_technology_lp,
+      price_deflator_path = intermediate_price_deflators
     ),
     format = "file"
   ),
@@ -354,6 +355,7 @@ list(
     name = intermediate_price_deflators,
     command = create_intermediate_price_deflators(
       raw_data_path = raw_data_full_model_calib,
+      na_time_series_path = raw_data_inputs_technology_lp,
       global_params = global_params
     )
   )

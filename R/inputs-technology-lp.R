@@ -28,8 +28,18 @@ pull_raw_data_inputs_technology_lp <- function(global_params, start_year = 1995L
     time_format = "num",
     filters = list(
       geo = geo,
-      # There is some missing data so use national currency for Finland for now (it is euros anyway) but fix this later
       unit = "CRC_MEUR",
+      asset10 = "N11N" # Net capital stock
+    )
+  ) %>%
+    filter(time >= start_year)
+
+  capital_stock_by_industry_pyr <- eurostat::get_eurostat(
+    "nama_10_nfa_st",
+    time_format = "num",
+    filters = list(
+      geo = geo,
+      unit = "PYR_MEUR",
       asset10 = "N11N" # Net capital stock
     )
   ) %>%
@@ -60,6 +70,7 @@ pull_raw_data_inputs_technology_lp <- function(global_params, start_year = 1995L
   datasets_to_write <- c(
     "gfcf_by_industry",
     "capital_stock_by_industry",
+    "capital_stock_by_industry_pyr",
     "gross_output_by_industry",
     "hours_worked_by_industry"
   )
@@ -119,6 +130,11 @@ create_inputs_technology_lp <- function(raw_data_path, price_deflator_path, glob
   ) |>
     mutate(time = as.integer(time))
 
+  price_deflators_capital <- readODS::read_ods(
+    path = price_deflator_path, sheet = "price_deflators_capital"
+  ) |>
+    mutate(time = as.integer(time))
+
   eurostat_nama_to_fingreen_industry_map <- readxl::read_xlsx(
     "source-data/mappings/eurostat-nama-industry-to-fingreen-industry-map.xlsx",
     sheet = "nama"
@@ -142,9 +158,14 @@ create_inputs_technology_lp <- function(raw_data_path, price_deflator_path, glob
     )
   }
 
-  correct_for_inflation <- function(df) {
+  correct_for_inflation <- function(df, capital = FALSE) {
+    if(capital) {
+      deflators <- price_deflators_capital
+    } else {
+      deflators <- price_deflators
+    }
     res <- df |> 
-      left_join(price_deflators, by = c("fingreen_industry_code", "year" = "time")) |> 
+      left_join(deflators, by = c("fingreen_industry_code", "year" = "time")) |> 
       mutate(values = values / deflator_base_year) |> 
       select(-deflator_base_year, -deflator_previous_year)
   }
@@ -160,7 +181,7 @@ create_inputs_technology_lp <- function(raw_data_path, price_deflator_path, glob
 
   gfcf_by_fingreen_industry <- gfcf_by_industry |> 
     transform_industry() |> 
-    correct_for_inflation() |> 
+    correct_for_inflation(capital = TRUE) |> 
     rename(gfcf_meur = values)
 
   capital_stock_by_fingreen_industry <- capital_stock_by_industry |> 
