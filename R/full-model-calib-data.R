@@ -23,7 +23,7 @@ pull_raw_data_full_model_calib <- function(global_params) {
     time_format = "num",
     filters = list(
       geo = geo,
-      time = base_year:(current_year - 2L),
+      time = 1995L:(current_year - 2L),
       na_item = c("B1G", "P1"), # B1G = Value added (gross), P1 = output
       unit = c("CP_MEUR", "PYP_MEUR")
     )
@@ -66,6 +66,7 @@ pull_raw_data_full_model_calib <- function(global_params) {
 create_full_model_calib_data <- function(
   raw_data_path,
   labour_productivity_path,
+  price_deflator_path,
   global_params
 ) {
 
@@ -84,6 +85,7 @@ create_full_model_calib_data <- function(
 
   # source data --------------------------------------------------------------
   
+  base_year <- global_params$base_year
   # lambda (labour productivity) we already have calculated
 
   res_lambda_i <- readODS::read_ods(
@@ -93,12 +95,17 @@ create_full_model_calib_data <- function(
 
   gva_and_output <- readODS::read_ods(
     path = raw_data_path, sheet = "gva_and_output"
-  )
+  ) |> 
+    filter(time >= base_year)
   compensation_of_employees <- readODS::read_ods(
     path = raw_data_path, sheet = "compensation_of_employees"
   )
   lfpr <- readODS::read_ods(
     path = raw_data_path, sheet = "lfpr"
+  )
+  
+  price_deflators <- readODS::read_ods(
+    path = price_deflator_path, sheet = "price_deflators"
   )
 
   # gva to output i ------------------------------------------------------------------
@@ -128,34 +135,10 @@ create_full_model_calib_data <- function(
   
   # p i --------------------------------------------------------------------
 
-  cp_and_pyp_output_by_fingreen_industry <- gva_and_output |> 
-    filter(unit %in% c("CP_MEUR", "PYP_MEUR"), na_item == "P1") |> 
-    rename(eurostat_nace_r2 = nace_r2) |> 
-    transform_categorization(
-      new_mapping = eurostat_nama_to_fingreen_industry_map,
-      old_mapping_name = "eurostat_nace_r2",
-      new_mapping_name = "fingreen_industry_code",
-      value_vars = "values",
-      grouping_vars = c("unit", "time")
-    ) |>
-    tidyr::pivot_wider(names_from = unit, values_from = values)
-  
-  price_deflators <- cp_and_pyp_output_by_fingreen_industry |> 
-    mutate(
-      price_deflator = if_else(
-        time == min(time),
-        1,
-        CP_MEUR / PYP_MEUR
-      )
-    )
-
   res_p_i <- price_deflators |> 
-    group_by(fingreen_industry_code) |> 
-    arrange(time) |> 
-    mutate(p = cumprod(price_deflator)) |> 
-    ungroup() |> 
-    select(time, fingreen_industry_code, p) |> 
-    tidyr::pivot_wider(names_from = time, values_from = p)
+    filter(time >= base_year) |> 
+    select(time, fingreen_industry_code, deflator_base_year) |> 
+    tidyr::pivot_wider(names_from = time, values_from = deflator_base_year)
 
   # labour share -----------------------------------------------------------
 
@@ -231,7 +214,7 @@ create_full_model_calib_data <- function(
   
   datasets_to_write <- c("res_lambda_i", "res_gva_to_output_i", "res_p_i", "res_labour_share", "res_lfpr_gs")
 
-  output_path <- paste0(results_dir, "full-model-calib-data.xlsx")
+  output_path <- paste0(results_dir, "InputsCalibration.xlsx")
 
   writexl::write_xlsx(mget(datasets_to_write), path = output_path)
 

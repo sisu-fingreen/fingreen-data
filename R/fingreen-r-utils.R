@@ -258,6 +258,19 @@ fingreen_industry_code_to_abbreviation <- function(codes){
   return(res)
 }
 
+get_fingreen_industry_abbreviations <- function(){
+  res <- c("agriculture", "forestry", "fishing", "mining", "manu food", 
+    "manu clothing", "manu forest", "manu record", "manu petroleum", 
+    "manu chemical", "manu mineral", "manu metal", " manu electrical", 
+    "manu machine", "manu vechicles", "manu transport", "manu furniture", 
+    "manu install", "electricity", "gas", "heat", "water", "construction", 
+    "commerce", "transportation", "logistics", "hospitality", "ict", 
+    "finance", "realestate", "serv prof", "serv science", "serv advertising", 
+    "public", "education", "health", "entertainment", "serv repair", 
+    "serv other")
+  return(res)
+}
+
 # misc --------------------------------------------------------------------
 
 convert_eur_value_between_years <- function(x, from, to, geo){

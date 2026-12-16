@@ -5,28 +5,18 @@ pull_raw_data_inputs_technology_lp <- function(global_params, start_year = 1995L
 
   base_year <- global_params$base_year
   geo <- global_params$geo
-  clv_year <- global_params$clv_year
 
   working_directory <- getwd()
 
   raw_data_dir <- paste0(working_directory, "/raw-data/inputs-technology/")
   create_dir_if_not_exists(raw_data_dir, "raw data")
   
-  # the tables are in clv, inflation corrected chain linked volumes
-  clv_unit <- paste0("CLV", substr(clv_year, 3, 4), "_MEUR")
-  # There is some missing data so use national currency for Finland for now (it is euros anyway) but fix this later
-  if(geo == "FI"){
-    clv_unit_capital_stock <- paste0("CLV", substr(clv_year, 3, 4), "_MNAC")
-  } else{
-    clv_unit_capital_stock <- clv_unit
-  }
-
   gfcf_by_industry <- eurostat::get_eurostat(
     "nama_10_a64_p5",
     time_format = "num",
     filters = list(
       geo = geo,
-      unit = clv_unit,
+      unit = "CP_MEUR",
       asset10 = "N11G", # Total fixed assets (gross)
       na_item = "P51G" # gfcf
     )
@@ -38,8 +28,18 @@ pull_raw_data_inputs_technology_lp <- function(global_params, start_year = 1995L
     time_format = "num",
     filters = list(
       geo = geo,
-      # There is some missing data so use national currency for Finland for now (it is euros anyway) but fix this later
-      unit = clv_unit_capital_stock,
+      unit = "CRC_MEUR",
+      asset10 = "N11N" # Net capital stock
+    )
+  ) %>%
+    filter(time >= start_year)
+
+  capital_stock_by_industry_pyr <- eurostat::get_eurostat(
+    "nama_10_nfa_st",
+    time_format = "num",
+    filters = list(
+      geo = geo,
+      unit = "PYR_MEUR",
       asset10 = "N11N" # Net capital stock
     )
   ) %>%
@@ -50,7 +50,7 @@ pull_raw_data_inputs_technology_lp <- function(global_params, start_year = 1995L
     time_format = "num",
     filters = list(
       geo = geo,
-      unit = clv_unit,
+      unit = "CP_MEUR",
       na_item = "P1" # Gross output
     )
   ) %>%
@@ -70,6 +70,7 @@ pull_raw_data_inputs_technology_lp <- function(global_params, start_year = 1995L
   datasets_to_write <- c(
     "gfcf_by_industry",
     "capital_stock_by_industry",
+    "capital_stock_by_industry_pyr",
     "gross_output_by_industry",
     "hours_worked_by_industry"
   )
@@ -83,7 +84,7 @@ pull_raw_data_inputs_technology_lp <- function(global_params, start_year = 1995L
 
 }
 
-create_inputs_technology_lp <- function(raw_data_path, global_params) {
+create_inputs_technology_lp <- function(raw_data_path, price_deflator_path, global_params) {
 
   # libraries ---------------------------------------------------------------
 
@@ -95,7 +96,6 @@ create_inputs_technology_lp <- function(raw_data_path, global_params) {
 
   geo <- global_params$geo
   base_year <- global_params$base_year
-  clv_year <- global_params$clv_year
   
   current_year <- Sys.Date() |> format.Date(format = "%Y") |> as.integer()
   if(base_year > current_year - 2L){
@@ -125,7 +125,16 @@ create_inputs_technology_lp <- function(raw_data_path, global_params) {
   hours_worked_by_industry <- readODS::read_ods(
     path = raw_data_path, sheet = "hours_worked_by_industry"
   )
-  
+  price_deflators <- readODS::read_ods(
+    path = price_deflator_path, sheet = "price_deflators"
+  ) |>
+    mutate(time = as.integer(time))
+
+  price_deflators_capital <- readODS::read_ods(
+    path = price_deflator_path, sheet = "price_deflators_capital"
+  ) |>
+    mutate(time = as.integer(time))
+
   eurostat_nama_to_fingreen_industry_map <- readxl::read_xlsx(
     "source-data/mappings/eurostat-nama-industry-to-fingreen-industry-map.xlsx",
     sheet = "nama"
@@ -149,8 +158,21 @@ create_inputs_technology_lp <- function(raw_data_path, global_params) {
     )
   }
 
+  correct_for_inflation <- function(df, capital = FALSE) {
+    if(capital) {
+      deflators <- price_deflators_capital
+    } else {
+      deflators <- price_deflators
+    }
+    res <- df |> 
+      left_join(deflators, by = c("fingreen_industry_code", "year" = "time")) |> 
+      mutate(values = values / deflator_base_year) |> 
+      select(-deflator_base_year, -deflator_previous_year)
+  }
+
   gross_output_by_fingreen_industry <- gross_output_by_industry |> 
     transform_industry() |> 
+    correct_for_inflation() |> 
     mutate(gross_output_eur = 1e6 * values, .keep = "unused")
     
   hours_worked_by_fingreen_industry <- hours_worked_by_industry |> 
@@ -159,6 +181,7 @@ create_inputs_technology_lp <- function(raw_data_path, global_params) {
 
   gfcf_by_fingreen_industry <- gfcf_by_industry |> 
     transform_industry() |> 
+    correct_for_inflation(capital = TRUE) |> 
     rename(gfcf_meur = values)
 
   capital_stock_by_fingreen_industry <- capital_stock_by_industry |> 
@@ -166,6 +189,7 @@ create_inputs_technology_lp <- function(raw_data_path, global_params) {
     # This is natural for the households as employers industry
     mutate(values = if_else(nace_r2 == "T", 0, values)) %>% 
     transform_industry() |> 
+    correct_for_inflation() |> 
     rename(net_capital_stock_meur = values)
   
   labour_productivity <- gross_output_by_fingreen_industry %>%
@@ -255,16 +279,11 @@ create_inputs_technology_lp <- function(raw_data_path, global_params) {
     "gfcf_meur"
   )
 
-  # It is known that cpi adjustment for inflation is less accurate than clv, but
-  # since we picked a close clv year earlier, the adjustment will be small
-  all_labour_productivity_changes_base_year_eur <- all_labour_productivity_changes %>% 
-    mutate(across(all_of(eur_variables), .fns = ~ convert_eur_value_between_years(.x, clv_year, base_year, geo = global_params$geo)))
-
   # results -----------------------------------------------------------------
 
   # Extract the distribution statistics from the data and export to excel
 
-  lp_norm <- all_labour_productivity_changes_base_year_eur %>% 
+  lp_norm <- all_labour_productivity_changes %>% 
     group_by(fingreen_industry_code) %>% 
     summarise(
       mean = mean(arcsinh_psi_lambda),
@@ -273,7 +292,7 @@ create_inputs_technology_lp <- function(raw_data_path, global_params) {
     ) %>%
     data.table::transpose(keep.names = "measure", make.names = "fingreen_industry_code")
 
-  lp_change_limits <- all_labour_productivity_changes_base_year_eur |> 
+  lp_change_limits <- all_labour_productivity_changes |> 
     summarise(
       q05 = quantile(arcsinh_psi_lambda, 0.05),
       q95 = quantile(arcsinh_psi_lambda, 0.95)
@@ -282,14 +301,6 @@ create_inputs_technology_lp <- function(raw_data_path, global_params) {
   
   lp_for_calibration <- labour_productivity |> 
     filter(between(year, base_year, current_year - 2L)) |> 
-    mutate(
-      labour_productivity_output_eur_per_hour = convert_eur_value_between_years(
-        x = labour_productivity_output_eur_per_hour,
-        from = clv_year, # The raw data is chain linked volumes, year is defined earlier
-        to = base_year,
-        geo = geo
-      )
-    ) |> 
     arrange(fingreen_industry_code) |> 
     select(fingreen_industry_code, year, labour_productivity_output_eur_per_hour) |> 
     tidyr::pivot_wider(names_from = year, values_from = labour_productivity_output_eur_per_hour)

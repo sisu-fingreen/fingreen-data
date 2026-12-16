@@ -73,7 +73,8 @@ tar_source(
     "R/inputs-technology-trends.R",
     "R/inputs-technology-u.R",
     "R/partial-model-data.R",
-    "R/full-model-calib-data.R"
+    "R/full-model-calib-data.R",
+    "R/intermediate-price-deflators.R"
   )
 )
 
@@ -298,6 +299,7 @@ list(
     name = inputs_technology_lp,
     command = create_inputs_technology_lp(
       global_params = global_params,
+      price_deflator_path = intermediate_price_deflators,
       raw_data_path = raw_data_inputs_technology_lp
     ),
     format = "file"
@@ -306,7 +308,8 @@ list(
     name = inputs_technology_trends,
     command = create_inputs_technology_trends(
       global_params = global_params,
-      raw_data_path = raw_data_inputs_economy_inputoutput
+      raw_data_path = raw_data_inputs_economy_inputoutput,
+      price_deflator_path = intermediate_price_deflators
     ),
     format = "file"
   ),
@@ -315,6 +318,7 @@ list(
     command = create_inputs_technology_u(
       global_params = global_params,
       raw_data_path = raw_data_inputs_economy_inputoutput,
+      price_deflator_path = intermediate_price_deflators,
       na_data_path = raw_data_inputs_technology_lp
     ),
     format = "file"
@@ -325,6 +329,7 @@ list(
       global_params = global_params,
       io_raw_data_path = raw_data_inputs_economy_inputoutput,
       lp_raw_data_path = raw_data_inputs_technology_lp,
+      price_deflator_path = intermediate_price_deflators,
       depreciation_data_path = inputs_economy_investments_depreciation
     ),
     format = "file"
@@ -341,8 +346,17 @@ list(
     command = create_full_model_calib_data(
       global_params = global_params,
       raw_data_path = raw_data_full_model_calib,
-      labour_productivity_path = inputs_technology_lp
+      labour_productivity_path = inputs_technology_lp,
+      price_deflator_path = intermediate_price_deflators
     ),
     format = "file"
+  ),
+  tar_target(
+    name = intermediate_price_deflators,
+    command = create_intermediate_price_deflators(
+      raw_data_path = raw_data_full_model_calib,
+      na_time_series_path = raw_data_inputs_technology_lp,
+      global_params = global_params
+    )
   )
 )

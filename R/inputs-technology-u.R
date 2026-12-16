@@ -1,4 +1,4 @@
-create_inputs_technology_u <- function(raw_data_path, na_data_path, global_params) {
+create_inputs_technology_u <- function(raw_data_path, na_data_path, price_deflator_path, global_params) {
 
   # libraries ---------------------------------------------------------------
 
@@ -29,6 +29,11 @@ create_inputs_technology_u <- function(raw_data_path, na_data_path, global_param
 
   capital_stock_by_industry <- readODS::read_ods(
     path = na_data_path, sheet = "capital_stock_by_industry"
+  ) |> 
+    mutate(time = as.integer(time))
+  
+  price_deflators_capital <- readODS::read_ods(
+    path = price_deflator_path, sheet = "price_deflators_capital"
   ) |> 
     mutate(time = as.integer(time))
 
@@ -82,6 +87,13 @@ create_inputs_technology_u <- function(raw_data_path, na_data_path, global_param
       .groups = "drop"
     )
 
+  correct_for_inflation <- function(df) {
+    res <- df |> 
+      left_join(price_deflators_capital, by = c("fingreen_industry_code", "time")) |> 
+      mutate(values = values / deflator_base_year) |> 
+      select(-deflator_base_year, -deflator_previous_year)
+  }
+  
   gfcf_by_fingreen_industry <- gfcf_by_industry %>% 
     inner_join(
       filter(eurostat_to_fingreen_industry_nama_map, relationship != "extra"),
@@ -90,9 +102,11 @@ create_inputs_technology_u <- function(raw_data_path, na_data_path, global_param
     ) %>% 
     group_by(geo, time, fingreen_industry_code) %>% 
     summarise(
-      gfcf_meur = sum(values * coalesce(disaggregation_coefficient, 1), na.rm = T),
+      values = sum(values * coalesce(disaggregation_coefficient, 1), na.rm = T),
       .groups = "drop"
-    )
+    ) |> 
+    correct_for_inflation() |> 
+    rename(gfcf_meur = values)
 
   # Validations
   # gfcf_eurostat %>% 
@@ -123,9 +137,11 @@ create_inputs_technology_u <- function(raw_data_path, na_data_path, global_param
     ) %>% 
     group_by(geo, time, fingreen_industry_code) %>% 
     summarise(
-      net_capital_stock_meur = sum(values * coalesce(disaggregation_coefficient, 1), na.rm = T),
+      values = sum(values * coalesce(disaggregation_coefficient, 1), na.rm = T),
       .groups = "drop"
-    )
+    ) |> 
+    correct_for_inflation() |> 
+    rename(net_capital_stock_meur = values)
 
   # Validations
   # capital_stock_by_industry %>%
