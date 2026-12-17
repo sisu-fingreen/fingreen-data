@@ -44,7 +44,7 @@ create_intermediate_price_deflators <- function(raw_data_path, na_time_series_pa
   ) |> 
     filter(relationship != "extra", fingreen_industry_code != "U")
 
-  # process ------------------------------------------------------------------
+  # transform industries ------------------------------------------------------------------
   
   cp_and_pyp_output_by_fingreen_industry <- gva_and_output |> 
     filter(unit %in% c("CP_MEUR", "PYP_MEUR"), na_item == "P1") |> 
@@ -56,6 +56,11 @@ create_intermediate_price_deflators <- function(raw_data_path, na_time_series_pa
       value_vars = "values",
       grouping_vars = c("unit", "time")
     ) |>
+    tidyr::pivot_wider(names_from = unit, values_from = values)
+  
+  cp_and_pyp_total_output <- gva_and_output |> 
+    filter(unit %in% c("CP_MEUR", "PYP_MEUR"), na_item == "P1", nace_r2 == "TOTAL") |> 
+    select(unit, time, fingreen_industry_code = nace_r2, values) |> 
     tidyr::pivot_wider(names_from = unit, values_from = values)
   
   capital_stock_by_fingreen_industry <- capital_stock_by_industry |> 
@@ -70,7 +75,12 @@ create_intermediate_price_deflators <- function(raw_data_path, na_time_series_pa
     ) |>
     tidyr::pivot_wider(names_from = unit, values_from = values)
   
+  # output -----------------------------------------------------------------
+  
   price_deflators_earliest_year <- cp_and_pyp_output_by_fingreen_industry |> 
+    # Add total to calculate it at the same time
+    bind_rows(cp_and_pyp_total_output) |> 
+    # Proceed
     mutate(
       deflator_previous_year = if_else(
         time == min(time),
@@ -96,6 +106,8 @@ create_intermediate_price_deflators <- function(raw_data_path, na_time_series_pa
     left_join(prices_base_year, by = c("fingreen_industry_code")) |> 
     mutate(deflator_base_year = deflator_earliest_year / base_year_value) |> 
     select(-deflator_earliest_year, -base_year_value)
+
+  # capital ----------------------------------------------------------------
 
   price_deflators_earliest_year_capital <- capital_stock_by_fingreen_industry |> 
     mutate(
