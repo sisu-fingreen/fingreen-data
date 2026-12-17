@@ -122,7 +122,8 @@ create_partial_model_data_investment <- function(
     correct_for_inflation(capital = TRUE) |> 
     rename(gfcf_meur = values)
   
-  res_total_output <- total_output_base_year_eur |> 
+  res_total_output <- total_output_base_year_eur |>
+    mutate(values = 1e6 * values) |> 
     tidyr::pivot_wider(names_from = time, values_from = values)
   
   res_capital_stock <- capital_stock_by_fingreen_industry |> 
