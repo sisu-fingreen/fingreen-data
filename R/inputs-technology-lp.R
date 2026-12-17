@@ -170,8 +170,15 @@ create_inputs_technology_lp <- function(raw_data_path, price_deflator_path, glob
       select(-deflator_base_year, -deflator_previous_year)
   }
 
-  gross_output_by_fingreen_industry <- gross_output_by_industry |> 
+  gross_output_by_fingreen_industry_real <- gross_output_by_industry |> 
     transform_industry() |> 
+    correct_for_inflation() |> 
+    mutate(gross_output_eur = 1e6 * values, .keep = "unused")
+  
+  total_gross_output_real <- gross_output_by_industry |> 
+    filter(nace_r2 == "TOTAL") |> 
+    mutate(year = as.integer(time)) |> 
+    select(geo, year, fingreen_industry_code = nace_r2, values) |> 
     correct_for_inflation() |> 
     mutate(gross_output_eur = 1e6 * values, .keep = "unused")
     
@@ -192,7 +199,7 @@ create_inputs_technology_lp <- function(raw_data_path, price_deflator_path, glob
     correct_for_inflation() |> 
     rename(net_capital_stock_meur = values)
   
-  labour_productivity <- gross_output_by_fingreen_industry %>%
+  labour_productivity <- gross_output_by_fingreen_industry_real %>%
     left_join(hours_worked_by_fingreen_industry, by = c("year", "fingreen_industry_code")) %>% 
     group_by(fingreen_industry_code) %>% 
     arrange(year) %>% 
@@ -346,12 +353,14 @@ create_inputs_technology_lp <- function(raw_data_path, price_deflator_path, glob
     select(fingreen_industry_code, year, labour_productivity_output_eur_per_hour) |> 
     tidyr::pivot_wider(names_from = year, values_from = labour_productivity_output_eur_per_hour)
   
-  lp_g_total_for_calibration <- labour_productivity |> 
+  lp_g_total_for_calibration <- hours_worked_by_fingreen_industry |> 
     group_by(year) |> 
     summarise(
-      labour_productivity_total = sum(gross_output_eur) / sum(hours_worked),
+      hours_worked_total = sum(hours_worked),
       .groups = "drop"
     ) |>
+    left_join(total_gross_output_real, by = "year") |> 
+    mutate(labour_productivity_total = gross_output_eur / hours_worked_total) |> 
     arrange(year) |> 
     mutate(
       g_labour_productivity = (labour_productivity_total - lag(labour_productivity_total)) / lag(labour_productivity_total)
